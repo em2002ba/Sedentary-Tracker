@@ -14,6 +14,8 @@ permissions:
 
 env:
   CARGO_TERM_COLOR: always
+  # Rust is pinned to 1.97.0: newer compilers (1.100+) reject sqlx 0.7 code
+  # (never-type fallback change). Unpin after upgrading sqlx.
   # Used by sqlx compile-time query checks and the DB integration tests
   DATABASE_URL: postgres://postgres:password@localhost:5432/sedentary_tracker
 
@@ -34,7 +36,7 @@ jobs:
           --health-timeout 5s --health-retries 10
     steps:
       - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: dtolnay/rust-toolchain@1.97.0
         with:
           components: rustfmt, clippy
       - uses: Swatinem/rust-cache@v2
@@ -67,7 +69,7 @@ jobs:
         ports: ["6379:6379"]
     steps:
       - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: dtolnay/rust-toolchain@1.97.0
       - uses: Swatinem/rust-cache@v2
       - name: Install system libraries
         run: sudo apt-get update && sudo apt-get install -y libudev-dev pkg-config postgresql-client
@@ -108,7 +110,7 @@ jobs:
     continue-on-error: true
     steps:
       - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: dtolnay/rust-toolchain@1.97.0
       - name: Install cargo-audit
         run: cargo install cargo-audit --locked
       - name: Run cargo audit
