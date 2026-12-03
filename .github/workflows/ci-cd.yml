@@ -267,6 +267,9 @@ jobs:
 
       - name: Smoke-test the public URL
         if: steps.tunnel.outputs.url != ''
+        # The deployment itself is already verified above; the free quick tunnel can be
+        # unstable, so a problem here gives a warning instead of failing the deployment.
+        continue-on-error: true
         run: |
           # Public DNS for a new tunnel can take a few seconds
           for i in $(seq 1 20); do
