@@ -241,12 +241,22 @@ jobs:
         run: |
           curl -fsSL -o cloudflared https://github.com/cloudflare/cloudflared/releases/download/2026.9.3/cloudflared-linux-amd64
           chmod +x cloudflared
-          nohup ./cloudflared tunnel --no-autoupdate --url http://localhost:8000 > tunnel.log 2>&1 &
+          # Open a quick tunnel; try up to 3 times if Cloudflare does not hand out a URL
           URL=""
-          for i in $(seq 1 30); do
-            URL=$(grep -oE 'https://[a-z0-9-]+\.trycloudflare\.com' tunnel.log | head -1 || true)
+          for attempt in 1 2 3; do
+            nohup ./cloudflared tunnel --no-autoupdate --url http://localhost:8000 > tunnel.log 2>&1 &
+            TUNNEL_PID=$!
+            for i in $(seq 1 30); do
+              # cloudflared also logs its own API address (https://api.trycloudflare.com);
+              # the demo URL is the random one, so skip "api".
+              URL=$(grep -oE 'https://[a-z0-9-]+\.trycloudflare\.com' tunnel.log | grep -v '^https://api\.' | head -1 || true)
+              [ -n "$URL" ] && break
+              sleep 2
+            done
+            echo "--- cloudflared log (attempt $attempt) ---"; cat tunnel.log
             [ -n "$URL" ] && break
-            sleep 2
+            kill $TUNNEL_PID 2>/dev/null || true
+            sleep 10
           done
           if [ -z "$URL" ]; then
             echo "::warning::Could not open a public URL; the deployment still passed its tests locally."
@@ -266,6 +276,7 @@ jobs:
           } >> $GITHUB_STEP_SUMMARY
 
       - name: Smoke-test the public URL
+        id: public_check
         if: steps.tunnel.outputs.url != ''
         # The deployment itself is already verified above; the free quick tunnel can be
         # unstable, so a problem here gives a warning instead of failing the deployment.
@@ -277,6 +288,10 @@ jobs:
             sleep 3
           done
           deploy/smoke-test.sh "${{ steps.tunnel.outputs.url }}"
+
+      - name: Report public URL problems
+        if: steps.public_check.outcome == 'failure'
+        run: echo "::warning::The public demo URL did not pass its smoke test. The deployment itself passed; see the step above."
 
       - name: Keep the demo online
         run: |
