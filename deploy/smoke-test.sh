@@ -15,7 +15,8 @@ echo "1/4 Health check";   HEALTH=$(curl -fs "$BASE/health"); grep -q Healthy <<
 echo "2/4 Dashboard page"; PAGE=$(curl -fs "$BASE/"); grep -qi "<html" <<<"$PAGE"
 
 echo "3/4 Live sensor stream (WebSocket)"
-WS_OUT=$(curl -s -N --max-time 4 -H "Connection: Upgrade" -H "Upgrade: websocket" \
+# --http1.1: the WebSocket upgrade only works over HTTP/1.1 (curl would pick HTTP/2 for https)
+WS_OUT=$(curl -s -N --http1.1 --max-time 4 -H "Connection: Upgrade" -H "Upgrade: websocket" \
   -H "Sec-WebSocket-Version: 13" -H "Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==" \
   "$BASE/ws" | tr -d '\000' || true)
 grep -aq '"state"' <<<"$WS_OUT" || { echo "No sensor data on /ws"; exit 1; }
