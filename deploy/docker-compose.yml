@@ -1,0 +1,49 @@
+# Deployment configuration for the Sedentary Activity Tracker (staging).
+# Used automatically by the "deploy" stage of .github/workflows/ci-cd.yml.
+# It starts the whole system: the app, PostgreSQL and Redis.
+# The database schema is created automatically from ../migrations on first start.
+#
+# Run it by hand (optional):
+#   APP_IMAGE=ghcr.io/em2002ba/sedentary-tracker:latest docker compose -f deploy/docker-compose.yml up -d
+name: sedentary-staging
+
+services:
+  db:
+    image: postgres:15-alpine
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-password}
+      POSTGRES_DB: sedentary_tracker
+    volumes:
+      # Every .sql file here runs once when the database is first created
+      - ../migrations:/docker-entrypoint-initdb.d:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d sedentary_tracker"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+
+  redis:
+    image: redis:7-alpine
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+
+  app:
+    image: ${APP_IMAGE:-sedentary-tracker:local}
+    environment:
+      DATABASE_URL: postgres://postgres:${POSTGRES_PASSWORD:-password}@db:5432/sedentary_tracker
+      REDIS_URL: redis://redis:6379/
+      # No Arduino in the cloud: generate realistic sensor data instead
+      SENSOR_MODE: ${SENSOR_MODE:-simulate}
+      RUST_LOG: info
+    ports:
+      - "8000:8000"
+    depends_on:
+      db:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    restart: unless-stopped

@@ -9,11 +9,10 @@ RUN apt-get update \
     && rm -rf /var/lib/apt/lists/* \
     && useradd --system --uid 10001 tracker
 
-# The server serves the dashboard from <checkout dir>/server/../frontend, a path
-# fixed at compile time. CI passes the runner's checkout dir as SRC_DIR so the
-# dashboard files land at exactly that path inside the image.
-ARG SRC_DIR=/app
-COPY frontend/ ${SRC_DIR}/frontend/
+# Dashboard files; the server finds them through FRONTEND_DIR.
+WORKDIR /app
+COPY frontend/ /app/frontend/
+ENV FRONTEND_DIR=/app/frontend
 COPY dist/server /usr/local/bin/sedentary-server
 
 USER tracker

@@ -1,0 +1,31 @@
+#!/usr/bin/env bash
+# Checks that a running deployment works end to end.
+# Usage: deploy/smoke-test.sh [base_url]   (default http://localhost:8000)
+set -euo pipefail
+BASE="${1:-http://localhost:8000}"
+
+echo "Waiting for $BASE/health ..."
+for i in $(seq 1 60); do
+  if curl -fs "$BASE/health" >/dev/null; then break; fi
+  if [ "$i" = 60 ]; then echo "App did not become healthy"; exit 1; fi
+  sleep 2
+done
+
+echo "1/4 Health check";   HEALTH=$(curl -fs "$BASE/health"); grep -q Healthy <<<"$HEALTH"
+echo "2/4 Dashboard page"; PAGE=$(curl -fs "$BASE/"); grep -qi "<html" <<<"$PAGE"
+
+echo "3/4 Live sensor stream (WebSocket)"
+WS_OUT=$(curl -s -N --max-time 4 -H "Connection: Upgrade" -H "Upgrade: websocket" \
+  -H "Sec-WebSocket-Version: 13" -H "Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==" \
+  "$BASE/ws" | tr -d '\000' || true)
+grep -aq '"state"' <<<"$WS_OUT" || { echo "No sensor data on /ws"; exit 1; }
+
+echo "4/4 FHIR API returns Observations stored in the database"
+for i in $(seq 1 15); do
+  FHIR=$(curl -fs "$BASE/api/fhir/observation/latest" || true)
+  if grep -q '"resourceType":"Observation"' <<<"$FHIR"; then
+    echo "All smoke tests passed for $BASE"; exit 0
+  fi
+  sleep 2
+done
+echo "FHIR endpoint returned no Observation"; exit 1

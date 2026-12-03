@@ -1,5 +1,7 @@
 # CI/CD pipeline for the Sedentary Activity Tracker
-# Stages: 1 Lint -> 2 Build & Test -> 3 Security scan -> 4 Package (Docker) -> 5 Deploy (GHCR, staging)
+# Stages: 1 Lint -> 2 Build & Test -> 3 Security scan -> 4 Package (Docker image + container test)
+#         -> 5 Deploy (push to GHCR, start the full system from deploy/docker-compose.yml,
+#            smoke-test it live and publish a public demo URL). No manual steps.
 name: CI/CD Pipeline
 
 on:
@@ -8,6 +10,11 @@ on:
   pull_request:
     branches: [main]
   workflow_dispatch:
+    inputs:
+      demo_minutes:
+        description: "How many minutes to keep the live demo online"
+        required: false
+        default: "30"
 
 permissions:
   contents: read
@@ -141,13 +148,23 @@ jobs:
       - name: Make binary executable
         run: chmod +x dist/server
       - name: Build image
-        run: docker build --build-arg SRC_DIR=${{ github.workspace }} -t sedentary-tracker:${{ github.sha }} .
+        run: docker build -t sedentary-tracker:${{ github.sha }} .
       - name: Scan image with Trivy (report only)
         uses: aquasecurity/trivy-action@57a97c7e7821a5776cebc9bb87c984fa69cba8f1 # v0.35.0
         with:
           image-ref: sedentary-tracker:${{ github.sha }}
           severity: CRITICAL,HIGH
           exit-code: "0"
+      - name: Test the container with the deployment configuration
+        run: |
+          APP_IMAGE=sedentary-tracker:${{ github.sha }} docker compose -f deploy/docker-compose.yml up -d
+          deploy/smoke-test.sh http://localhost:8000
+      - name: Show container logs
+        if: always()
+        run: docker compose -f deploy/docker-compose.yml logs app || true
+      - name: Stop test containers
+        if: always()
+        run: docker compose -f deploy/docker-compose.yml down -v || true
       - name: Save image
         run: docker save sedentary-tracker:${{ github.sha }} | gzip > image.tar.gz
       - name: Upload image
@@ -157,35 +174,118 @@ jobs:
           path: image.tar.gz
           retention-days: 3
 
-  # ---------- Stage 5: deploy (continuous delivery to GitHub Container Registry) ----------
+  # ---------- Stage 5: deploy (fully automated, no manual steps) ----------
+  # 1. Publish the tested image to GitHub Container Registry (GHCR)
+  # 2. Start the full system (app + PostgreSQL + Redis) from deploy/docker-compose.yml,
+  #    pulling the app image from GHCR; the DB schema is created automatically
+  # 3. Smoke-test the running deployment (health, dashboard, live data, FHIR API)
+  # 4. Publish it on a public HTTPS URL (Cloudflare quick tunnel, no account needed)
+  #    and keep it online for the demo, then shut it down cleanly
   deploy:
-    name: Deploy to staging (GHCR)
+    name: Deploy to staging
     runs-on: ubuntu-latest
     needs: docker
-    # Only deploy from main, never from pull requests
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
-    environment: staging
+    # Only deploy from main (push or manual run), never from pull requests
+    if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
+    # A newer deployment replaces the one that is running
+    concurrency:
+      group: staging
+      cancel-in-progress: true
+    environment:
+      name: staging
+      url: ${{ steps.tunnel.outputs.url }}
     permissions:
       contents: read
       packages: write
+    env:
+      DEMO_MINUTES: ${{ github.event.inputs.demo_minutes || '10' }}
     steps:
+      - uses: actions/checkout@v4
+
       - name: Download image
         uses: actions/download-artifact@v4
         with:
           name: docker-image
       - name: Load image
         run: gunzip -c image.tar.gz | docker load
+
       - name: Log in to GitHub Container Registry
         uses: docker/login-action@v3
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
-      - name: Tag and push
+
+      - name: Publish image to GHCR
         run: |
           IMAGE=ghcr.io/$(echo "${{ github.repository }}" | tr '[:upper:]' '[:lower:]')
           docker tag sedentary-tracker:${{ github.sha }} $IMAGE:${{ github.sha }}
           docker tag sedentary-tracker:${{ github.sha }} $IMAGE:latest
           docker push $IMAGE:${{ github.sha }}
           docker push $IMAGE:latest
-          echo "Deployed $IMAGE:${{ github.sha }}" >> $GITHUB_STEP_SUMMARY
+          echo "APP_IMAGE=$IMAGE:${{ github.sha }}" >> $GITHUB_ENV
+
+      - name: Deploy the full system from the registry image
+        run: |
+          # Remove the local copies so the deployment really pulls from GHCR
+          docker rmi -f sedentary-tracker:${{ github.sha }} "$APP_IMAGE" 2>/dev/null || true
+          docker compose -f deploy/docker-compose.yml pull
+          docker compose -f deploy/docker-compose.yml up -d
+          docker compose -f deploy/docker-compose.yml ps
+
+      - name: Smoke-test the deployment
+        run: deploy/smoke-test.sh http://localhost:8000
+
+      - name: Publish the demo on a public URL
+        id: tunnel
+        run: |
+          curl -fsSL -o cloudflared https://github.com/cloudflare/cloudflared/releases/download/2026.9.3/cloudflared-linux-amd64
+          chmod +x cloudflared
+          nohup ./cloudflared tunnel --no-autoupdate --url http://localhost:8000 > tunnel.log 2>&1 &
+          URL=""
+          for i in $(seq 1 30); do
+            URL=$(grep -oE 'https://[a-z0-9-]+\.trycloudflare\.com' tunnel.log | head -1 || true)
+            [ -n "$URL" ] && break
+            sleep 2
+          done
+          if [ -z "$URL" ]; then
+            echo "::warning::Could not open a public URL; the deployment still passed its tests locally."
+            cat tunnel.log
+            exit 0
+          fi
+          echo "url=$URL" >> $GITHUB_OUTPUT
+          echo "Public demo URL: $URL"
+          {
+            echo "## Live staging deployment"
+            echo ""
+            echo "- Dashboard: $URL"
+            echo "- Health check: $URL/health"
+            echo "- FHIR API: $URL/api/fhir/observation/latest"
+            echo "- Image: \`$APP_IMAGE\`"
+            echo "- Online for: $DEMO_MINUTES minutes"
+          } >> $GITHUB_STEP_SUMMARY
+
+      - name: Smoke-test the public URL
+        if: steps.tunnel.outputs.url != ''
+        run: |
+          # Public DNS for a new tunnel can take a few seconds
+          for i in $(seq 1 20); do
+            curl -fs "${{ steps.tunnel.outputs.url }}/health" >/dev/null && break
+            sleep 3
+          done
+          deploy/smoke-test.sh "${{ steps.tunnel.outputs.url }}"
+
+      - name: Keep the demo online
+        run: |
+          echo "Demo online for $DEMO_MINUTES minutes: ${{ steps.tunnel.outputs.url }}"
+          for m in $(seq 1 "$DEMO_MINUTES"); do
+            sleep 60
+            STATUS=$(curl -fs http://localhost:8000/health || echo "DOWN")
+            echo "minute $m/$DEMO_MINUTES: $STATUS"
+          done
+
+      - name: Shut down the deployment
+        if: always()
+        run: |
+          docker compose -f deploy/docker-compose.yml logs app | tail -50 || true
+          docker compose -f deploy/docker-compose.yml down -v || true

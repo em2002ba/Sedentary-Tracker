@@ -31,7 +31,8 @@ async fn main() {
     println!("Database connection established.");
 
     //  Redis Connection
-    let redis_client = redis::Client::open("redis://127.0.0.1:6379/").expect("Invalid Redis URL");
+    let redis_url = env::var("REDIS_URL").unwrap_or_else(|_| "redis://127.0.0.1:6379/".to_string());
+    let redis_client = redis::Client::open(redis_url).expect("Invalid Redis URL");
     println!("Redis client created.");
 
     //  Create the Broadcast Channel
@@ -52,6 +53,10 @@ async fn main() {
         redis: redis_client,
     };
 
+    // Dashboard files: FRONTEND_DIR (set in the Docker image), else the repo's frontend/
+    let frontend_dir = env::var("FRONTEND_DIR")
+        .unwrap_or_else(|_| concat!(env!("CARGO_MANIFEST_DIR"), "/../frontend").to_string());
+
     //  Define Routes
     let app = Router::new()
         // Real-Time WebSocket Stream
@@ -64,10 +69,7 @@ async fn main() {
         // Health Check
         .route("/health", get(|| async { "Status: Healthy" }))
         // Frontend Hosting
-        .nest_service(
-            "/",
-            ServeDir::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../frontend")),
-        )
+        .nest_service("/", ServeDir::new(frontend_dir))
         .with_state(app_state);
 
     // Start the Server

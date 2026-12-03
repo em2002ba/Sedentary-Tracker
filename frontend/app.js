@@ -147,7 +147,8 @@ const pie = d3.pie()
 
 // WebSocket Connection
 function connectWebSocket() {
-    const ws = new WebSocket(`ws://${window.location.host}/ws`);
+    const wsProtocol = window.location.protocol === 'https:' ? 'wss' : 'ws';
+    const ws = new WebSocket(`${wsProtocol}://${window.location.host}/ws`);
 
     ws.onopen = () => {
         elements.connectionText.textContent = 'Connected';
