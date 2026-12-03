@@ -185,8 +185,9 @@ jobs:
     name: Deploy to staging
     runs-on: ubuntu-latest
     needs: docker
-    # Only deploy from main (push or manual run), never from pull requests
-    if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
+    # Deploy automatically on every push to main, or on a manual run (any branch);
+    # never from pull requests
+    if: (github.event_name == 'push' && github.ref == 'refs/heads/main') || github.event_name == 'workflow_dispatch'
     # A newer deployment replaces the one that is running
     concurrency:
       group: staging
@@ -244,13 +245,16 @@ jobs:
           # Open a quick tunnel; try up to 3 times if Cloudflare does not hand out a URL
           URL=""
           for attempt in 1 2 3; do
-            nohup ./cloudflared tunnel --no-autoupdate --url http://localhost:8000 > tunnel.log 2>&1 &
+            # http2 instead of QUIC: UDP/QUIC is unreliable on GitHub-hosted runners
+            nohup ./cloudflared tunnel --no-autoupdate --protocol http2 --url http://localhost:8000 > tunnel.log 2>&1 &
             TUNNEL_PID=$!
             for i in $(seq 1 30); do
               # cloudflared also logs its own API address (https://api.trycloudflare.com);
               # the demo URL is the random one, so skip "api".
               URL=$(grep -oE 'https://[a-z0-9-]+\.trycloudflare\.com' tunnel.log | grep -v '^https://api\.' | head -1 || true)
-              [ -n "$URL" ] && break
+              # Only use the URL once the tunnel is actually connected to Cloudflare
+              if [ -n "$URL" ] && grep -q "Registered tunnel connection" tunnel.log; then break; fi
+              URL=""
               sleep 2
             done
             echo "--- cloudflared log (attempt $attempt) ---"; cat tunnel.log
@@ -281,13 +285,12 @@ jobs:
         # The deployment itself is already verified above; the free quick tunnel can be
         # unstable, so a problem here gives a warning instead of failing the deployment.
         continue-on-error: true
+        env:
+          # Resolve the brand-new tunnel hostname through Cloudflare DNS, so the runner's
+          # local DNS cache (which may remember "not found" from a too-early lookup) is bypassed
+          SMOKE_CURL_OPTS: --doh-url https://1.1.1.1/dns-query
         run: |
-          # Public DNS for a new tunnel can take a few seconds
-          for i in $(seq 1 20); do
-            curl -fs "${{ steps.tunnel.outputs.url }}/health" >/dev/null && break
-            sleep 3
-          done
-          deploy/smoke-test.sh "${{ steps.tunnel.outputs.url }}"
+          deploy/smoke-test.sh "${{ steps.tunnel.outputs.url }}" || { echo "--- cloudflared log ---"; cat tunnel.log; exit 1; }
 
       - name: Report public URL problems
         if: steps.public_check.outcome == 'failure'
