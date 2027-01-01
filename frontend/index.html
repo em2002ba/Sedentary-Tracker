@@ -13,6 +13,8 @@
         <!-- Header -->
         <header class="header">
             <h1>Sedentary Activity Tracker</h1>
+            <!-- Which commit is running: filled from build-info.js, written by the CI/CD pipeline -->
+            <div class="build-badge" id="buildBadge" title="Deployed by the CI/CD pipeline">local build</div>
             <div class="connection-status" id="connectionStatus">
                 <span class="status-dot disconnected"></span>
                 <span id="connectionText">Connecting...</span>
@@ -104,6 +106,17 @@
         </footer>
     </div>
 
+    <script src="build-info.js"></script>
+    <script>
+        (function () {
+            var info = window.BUILD_INFO;
+            var badge = document.getElementById('buildBadge');
+            if (!info || !badge) return;
+            var when = new Date(info.time).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+            badge.textContent = 'Version ' + info.short + ' · deployed ' + when;
+            badge.title = info.message;
+        })();
+    </script>
     <script src="app.js"></script>
 </body>
 </html>
