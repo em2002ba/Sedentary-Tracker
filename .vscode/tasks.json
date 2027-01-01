@@ -1,0 +1,15 @@
+{
+  "version": "2.0.0",
+  "tasks": [
+    {
+      "label": "Live demo: change and push",
+      "detail": "Changes the dashboard title, commits, pushes to main and opens the pipeline and the live site",
+      "type": "shell",
+      "windows": {
+        "command": "powershell -ExecutionPolicy Bypass -File demo\\live-change.ps1"
+      },
+      "command": "bash demo/live-change.sh",
+      "problemMatcher": []
+    }
+  ]
+}

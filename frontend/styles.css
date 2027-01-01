@@ -47,6 +47,18 @@ body {
     font-weight: 600;
 }
 
+.build-badge {
+    margin-left: auto;
+    margin-right: 12px;
+    padding: 8px 16px;
+    border-radius: 20px;
+    background: rgba(59, 130, 246, 0.15);
+    border: 1px solid var(--accent-blue);
+    color: var(--text-primary);
+    font-family: 'Consolas', monospace;
+    font-size: 0.9rem;
+}
+
 .connection-status {
     display: flex;
     align-items: center;
