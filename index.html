@@ -1,0 +1,91 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Sedentary Tracker · live from the CI/CD pipeline</title>
+<!--
+  Fixed live link, served by GitHub Pages from the gh-pages branch.
+  The deploy stage of .github/workflows/ci-cd.yml writes latest.json next to this page
+  on every deployment. The page checks it every 10 seconds and switches to the
+  newest deployment by itself, so the audience never needs a new address.
+-->
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body { height: 100%; background: #0f172a; color: #f8fafc;
+    font-family: 'Segoe UI', system-ui, -apple-system, Roboto, Arial, sans-serif; }
+  body { display: flex; flex-direction: column; }
+  .bar { display: flex; align-items: center; gap: 16px; padding: 10px 20px;
+    background: #1e293b; border-bottom: 1px solid #475569; font-size: 15px; flex-wrap: wrap; }
+  .bar b { font-weight: 600; }
+  .dot { width: 10px; height: 10px; border-radius: 50%; background: #eab308; flex: none; }
+  .dot.live { background: #22c55e; animation: pulse 2s infinite; }
+  @keyframes pulse { 50% { opacity: .45; } }
+  .commit { font-family: Consolas, monospace; color: #93c5fd; }
+  .grow { flex: 1; }
+  a { color: #93c5fd; }
+  iframe { flex: 1; width: 100%; border: 0; background: #0f172a; }
+  .wait { flex: 1; display: flex; align-items: center; justify-content: center;
+    font-size: 22px; color: #94a3b8; text-align: center; padding: 40px; }
+  .toast { position: fixed; left: 50%; top: 70px; transform: translateX(-50%);
+    background: #22c55e; color: #052e16; font-weight: 700; font-size: 20px;
+    padding: 14px 28px; border-radius: 12px; box-shadow: 0 10px 40px rgba(0,0,0,.5);
+    opacity: 0; transition: opacity .4s; pointer-events: none; }
+  .toast.on { opacity: 1; }
+  @media (prefers-reduced-motion: reduce) { .dot.live { animation: none; } .toast { transition: none; } }
+</style>
+</head>
+<body>
+  <div class="bar">
+    <span class="dot" id="dot"></span>
+    <b>Sedentary Activity Tracker</b>
+    <span id="state">Waiting for the pipeline…</span>
+    <span class="grow"></span>
+    <a id="run" href="#" target="_blank" rel="noopener" hidden>Pipeline run</a>
+    <a id="open" href="#" target="_blank" rel="noopener" hidden>Open site directly</a>
+  </div>
+  <div class="wait" id="wait">No deployment yet. Start the pipeline (push to main or Run workflow); this page switches to the site by itself.</div>
+  <iframe id="app" title="Live dashboard" hidden></iframe>
+  <div class="toast" id="toast" role="status"></div>
+<script>
+(function () {
+  var current = null;
+  var $ = function (id) { return document.getElementById(id); };
+
+  function show(info, isNew) {
+    var when = new Date(info.time).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+    $('state').innerHTML = '';
+    var c = document.createElement('span');
+    c.className = 'commit';
+    c.textContent = info.short;
+    $('state').append('Live version ', c, ' · ' + info.message + ' · deployed ' + when);
+    $('dot').className = 'dot live';
+    $('run').href = info.run; $('run').hidden = false;
+    $('open').href = info.url; $('open').hidden = false;
+    $('wait').hidden = true;
+    $('app').hidden = false;
+    $('app').src = info.url;
+    if (isNew) {
+      $('toast').textContent = 'New version deployed: ' + info.message;
+      $('toast').className = 'toast on';
+      setTimeout(function () { $('toast').className = 'toast'; }, 8000);
+    }
+  }
+
+  function check() {
+    fetch('latest.json?t=' + Date.now(), { cache: 'no-store' })
+      .then(function (r) { return r.ok ? r.json() : null; })
+      .then(function (info) {
+        if (!info || !info.url) return;
+        if (!current) { current = info; show(info, false); }
+        else if (info.sha !== current.sha || info.url !== current.url) { current = info; show(info, true); }
+      })
+      .catch(function () {});
+  }
+
+  check();
+  setInterval(check, 10000);
+})();
+</script>
+</body>
+</html>
